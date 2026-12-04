@@ -1,0 +1,9 @@
+services:
+  order:
+    volumes:
+      - type: bind
+        source: ${ORDER_KEYS_DIR:-./.keys}
+        target: /app/.keys
+        read_only: true
+        bind:
+          create_host_path: false

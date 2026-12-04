@@ -52,13 +52,13 @@ legacy orders that lack activation tracking.
 ## Order-to-User activation
 
 Order uses `ir.vigoapp.contracts:users-grpc-contract:3.1.1` to call
-`vigo.user.v1.UserService/ActivatePlanSubscription` over mutual TLS with
+`vigo.user.v1.UserService/ActivatePlanSubscription` with
 `purchase_reference`, `order_id` and `settled_at`. User activates the
 subscription for the duration in its saved purchase quote.
 
 Set `ORDER_FAKE_PAYMENT_ENABLED=true` in the test environment to enable payment.
 Set `USER_GRPC_HOST` and `USER_GRPC_PORT` to User's internal listener (defaults
-`user:50051`). The User server certificate needs a DNS SAN matching that host.
+`user:50051`). For mTLS, the User server certificate needs a DNS SAN matching that host.
 `USER_GRPC_TIMEOUT_MS` defaults to 2000 per attempt.
 `USER_GRPC_TLS_CERTIFICATE` and `USER_GRPC_TLS_PRIVATE_KEY` point to the Order
 client certificate and key. `USER_GRPC_TLS_TRUST_CERTIFICATE` points to the
@@ -69,13 +69,12 @@ for example `spiffe://vigo.local/service/order`.
 
 ## User-to-Order gRPC
 
-Order listens on port `50052` and uses mutual TLS. It trusts the configured
+Order listens on port `50052` and defaults to mutual TLS. It trusts the configured
 client CA and requires the User certificate's exact URI SAN, defaulting to
 `spiffe://vigo.local/service/user`. Set `ORDER_GRPC_TLS_CERTIFICATE`,
 `ORDER_GRPC_TLS_PRIVATE_KEY`, and `ORDER_GRPC_TLS_TRUST_CERTIFICATE` for Order.
 The server certificate's DNS SAN must match the name User dials, for example
-`order` on the shared Docker network. Compose mounts Order PEM files from
-`.keys` under `/app/.keys` and keeps the gRPC port on the shared network.
+`order` on the shared Docker network. The gRPC port stays on the shared network.
 
 In User, point `ORDER_GRPC_HOST` to `order` and use the same
 `ORDER_GRPC_PORT`. Configure User's `ORDER_GRPC_TLS_CERTIFICATE` and
@@ -83,6 +82,28 @@ In User, point `ORDER_GRPC_HOST` to `order` and use the same
 `ORDER_GRPC_TLS_TRUST_CERTIFICATE` to the CA that issued the Order server
 certificate. Host runs can use `127.0.0.1` for the bind address and a
 certificate with a SAN matching the host used by User.
+
+### Development Plaintext
+
+Set `SPRING_PROFILES_ACTIVE=dev` and `ORDER_GRPC_DEV_PLAINTEXT_ENABLED=true`
+in both services. In User, also set `GRPC_DEV_PLAINTEXT_ENABLED=true` and
+`ORDER_GRPC_HOST=order`. This configures Plaintext for `CreatePlanOrder`
+and `ActivatePlanSubscription`. For host runs, use `127.0.0.1` for the two
+clients' destination hosts. Use the base Compose files on a trusted
+Development network. Certificate paths and `.keys` are optional in this mode.
+Use the updated User and Order builds together.
+
+### Production mTLS
+
+Set `SPRING_PROFILES_ACTIVE=prod` in both services and leave the Plaintext
+flags disabled. Configure the certificate paths and SPIFFE identities above.
+To mount PEM files in Order's standalone Compose, set the paths under
+`/app/.keys` and start it with the mTLS overlay. `ORDER_KEYS_DIR` overrides
+the default host directory `./.keys`.
+
+```bash
+docker compose -f compose.yml -f compose.mtls.yml up -d
+```
 
 ## Security
 
@@ -115,7 +136,7 @@ use Docker and OpenSSL.
 ./mvnw -B -ntp -P integration verify
 ```
 
-Copy `.env.example` to `.env` and fill in the Order database credentials.
+For Development, copy `.env.example` to `.env` and fill in the Order database credentials.
 Set `APP_NETWORK_NAME` to the Docker network shared with PostgreSQL, Kafka,
 Auth, and the monitoring stack. Use a dedicated `vigo_order_service` PostgreSQL
 database, provisioned by the development stack's initialization script or by

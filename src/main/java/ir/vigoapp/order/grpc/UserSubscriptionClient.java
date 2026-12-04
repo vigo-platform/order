@@ -26,18 +26,22 @@ public class UserSubscriptionClient {
     private final UserServiceGrpc.UserServiceBlockingStub client;
     private final int timeoutMs;
 
-    public UserSubscriptionClient(UserGrpcProperties properties, ObservationRegistry observations) throws SSLException {
+    public UserSubscriptionClient(UserGrpcProperties properties, ObservationRegistry observations,
+                                  OrderGrpcTransport transport) throws SSLException {
         if (properties.host().isBlank() || properties.port() <= 0 || properties.port() > 65535
                 || properties.timeoutMs() <= 0) {
             throw new IllegalStateException("User gRPC requires a valid host, port and positive timeout");
         }
-        var tls = GrpcSslContexts.forClient()
-                .keyManager(tlsFile(properties.certificate()), tlsFile(properties.privateKey()))
-                .trustManager(tlsFile(properties.trustCertificate()))
-                .build();
-        channel = NettyChannelBuilder.forAddress(properties.host(), properties.port())
-                .sslContext(tls).disableRetry()
-                .intercept(new ObservationGrpcClientInterceptor(observations)).build();
+        var builder = NettyChannelBuilder.forAddress(properties.host(), properties.port());
+        if (transport.plaintext()) {
+            builder.usePlaintext();
+        } else {
+            builder.sslContext(GrpcSslContexts.forClient()
+                    .keyManager(tlsFile(properties.certificate()), tlsFile(properties.privateKey()))
+                    .trustManager(tlsFile(properties.trustCertificate()))
+                    .build());
+        }
+        channel = builder.disableRetry().intercept(new ObservationGrpcClientInterceptor(observations)).build();
         client = UserServiceGrpc.newBlockingStub(channel);
         timeoutMs = properties.timeoutMs();
     }

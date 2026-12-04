@@ -32,6 +32,7 @@ app:
   order:
     fake-payment-enabled: ${ORDER_FAKE_PAYMENT_ENABLED:false}
     grpc:
+      dev-plaintext-enabled: ${ORDER_GRPC_DEV_PLAINTEXT_ENABLED:false}
       bind-address: ${ORDER_GRPC_BIND_ADDRESS:127.0.0.1}
       port: ${ORDER_GRPC_PORT:50052}
       certificate: ${ORDER_GRPC_TLS_CERTIFICATE:}

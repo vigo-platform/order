@@ -26,12 +26,15 @@ public class OrderGrpcServer implements SmartLifecycle, HealthIndicator {
     private final OrderGrpcEndpoint endpoint;
     private final OrderGrpcProperties properties;
     private final ObservationRegistry observations;
+    private final OrderGrpcTransport transport;
     private volatile Server server;
 
-    public OrderGrpcServer(OrderGrpcEndpoint endpoint, OrderGrpcProperties properties, ObservationRegistry observations) {
+    public OrderGrpcServer(OrderGrpcEndpoint endpoint, OrderGrpcProperties properties, ObservationRegistry observations,
+                           OrderGrpcTransport transport) {
         this.endpoint = endpoint;
         this.properties = properties;
         this.observations = observations;
+        this.transport = transport;
     }
 
     @Override
@@ -39,29 +42,40 @@ public class OrderGrpcServer implements SmartLifecycle, HealthIndicator {
         if (isRunning()) {
             return;
         }
+        String transportName = transport.plaintext() ? "plaintext" : "mtls";
+        try {
+            var address = new InetSocketAddress(properties.bindAddress(), properties.port());
+            var builder = NettyServerBuilder.forAddress(address)
+                    .maxInboundMessageSize(64 * 1024).maxConcurrentCallsPerConnection(100);
+            var observation = new ObservationGrpcServerInterceptor(observations);
+            if (transport.plaintext()) {
+                builder.addService(ServerInterceptors.interceptForward(endpoint, observation));
+            } else {
+                var identity = userServiceIdentity();
+                var tls = GrpcSslContexts.forServer(tlsFile(properties.certificate()), tlsFile(properties.privateKey()))
+                        .trustManager(tlsFile(properties.trustCertificate())).clientAuth(ClientAuth.REQUIRE).build();
+                builder.sslContext(tls).addService(ServerInterceptors.interceptForward(endpoint,
+                        new UserServiceInterceptor(identity), observation));
+            }
+            server = builder.build().start();
+            log.atInfo().addKeyValue("event", "grpc_server_started").addKeyValue("transport", transportName)
+                    .addKeyValue("bind_address", address.getHostString()).addKeyValue("port", server.getPort())
+                    .log("Order gRPC server is listening.");
+        } catch (IOException | RuntimeException failure) {
+            log.atError().addKeyValue("event", "grpc_server_start_failed").addKeyValue("transport", transportName)
+                    .addKeyValue("reason", failure.getClass().getSimpleName()).log("Order gRPC server could not start.");
+            throw new IllegalStateException("Order gRPC startup failed. Check transport configuration and listen address.", failure);
+        }
+    }
+
+    private String userServiceIdentity() {
         var identity = URI.create(properties.userServiceIdentity());
         if (!"spiffe".equals(identity.getScheme()) || identity.getHost() == null
                 || identity.getPath() == null || identity.getPath().isBlank() || identity.getUserInfo() != null
                 || identity.getPort() != -1 || identity.getQuery() != null || identity.getFragment() != null) {
             throw new IllegalStateException("Order gRPC requires the exact User SPIFFE URI SAN");
         }
-        try {
-            var tls = GrpcSslContexts.forServer(tlsFile(properties.certificate()), tlsFile(properties.privateKey()))
-                    .trustManager(tlsFile(properties.trustCertificate())).clientAuth(ClientAuth.REQUIRE).build();
-            var address = new InetSocketAddress(properties.bindAddress(), properties.port());
-            server = NettyServerBuilder.forAddress(address).sslContext(tls)
-                    .maxInboundMessageSize(64 * 1024).maxConcurrentCallsPerConnection(100)
-                    .addService(ServerInterceptors.interceptForward(endpoint, new UserServiceInterceptor(identity.toString()),
-                            new ObservationGrpcServerInterceptor(observations)))
-                    .build().start();
-            log.atInfo().addKeyValue("event", "grpc_server_started").addKeyValue("transport", "mtls")
-                    .addKeyValue("bind_address", address.getHostString()).addKeyValue("port", server.getPort())
-                    .log("Order gRPC server is listening.");
-        } catch (IOException | RuntimeException failure) {
-            log.atError().addKeyValue("event", "grpc_server_start_failed").addKeyValue("transport", "mtls")
-                    .addKeyValue("reason", failure.getClass().getSimpleName()).log("Order gRPC server could not start.");
-            throw new IllegalStateException("Order gRPC startup failed. Check TLS files and listen address.", failure);
-        }
+        return identity.toString();
     }
 
     private static File tlsFile(String path) {
