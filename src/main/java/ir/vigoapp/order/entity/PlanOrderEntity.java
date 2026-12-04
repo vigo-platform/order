@@ -1,6 +1,7 @@
 package ir.vigoapp.order.entity;
 
 import ir.vigoapp.order.domain.OrderStatus;
+import ir.vigoapp.order.domain.SubscriptionActivationStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
@@ -43,6 +44,10 @@ public class PlanOrderEntity {
     @Column(name = "settled_at")
     private Instant settledAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "subscription_activation_status", length = 16)
+    private SubscriptionActivationStatus subscriptionActivationStatus;
+
     protected PlanOrderEntity() {}
 
     public long id() {
@@ -65,4 +70,25 @@ public class PlanOrderEntity {
         return status;
     }
 
+    public Instant createdAt() {
+        return createdAt;
+    }
+
+    public Instant settledAt() {
+        return settledAt;
+    }
+
+    public SubscriptionActivationStatus subscriptionActivationStatus() {
+        return subscriptionActivationStatus;
+    }
+
+    public void settleFakePayment(Instant paidAt) {
+        status = OrderStatus.SETTLED;
+        settledAt = paidAt.isBefore(createdAt) ? createdAt : paidAt;
+        subscriptionActivationStatus = SubscriptionActivationStatus.PENDING;
+    }
+
+    public void confirmSubscriptionActivation() {
+        subscriptionActivationStatus = SubscriptionActivationStatus.ACTIVATED;
+    }
 }

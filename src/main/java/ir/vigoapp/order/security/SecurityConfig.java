@@ -37,6 +37,7 @@ import java.io.IOException;
 import java.util.List;
 
 import static org.springframework.http.HttpMethod.GET;
+import static org.springframework.http.HttpMethod.POST;
 
 @Configuration
 @EnableMethodSecurity
@@ -102,6 +103,9 @@ public class SecurityConfig {
                         .access((authentication, context) -> new AuthorizationDecision(
                                 context.getRequest().getLocalPort() ==
                                         environment.getProperty("local.management.port", Integer.class, -1)))
+                        .requestMatchers(GET, "/api/v1/orders", "/api/v1/orders/{order_id}")
+                        .hasAnyRole("ATHLETE", "ADMIN")
+                        .requestMatchers(POST, "/api/v1/orders/{order_id}/fake-payment").hasRole("ATHLETE")
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint((request, response, error) -> writeError(json, request, response, HttpStatus.UNAUTHORIZED, error))

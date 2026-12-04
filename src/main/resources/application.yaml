@@ -30,6 +30,7 @@ spring:
         request.timeout.ms: 10000
 app:
   order:
+    fake-payment-enabled: ${ORDER_FAKE_PAYMENT_ENABLED:false}
     grpc:
       bind-address: ${ORDER_GRPC_BIND_ADDRESS:127.0.0.1}
       port: ${ORDER_GRPC_PORT:50052}
@@ -37,6 +38,13 @@ app:
       private-key: ${ORDER_GRPC_TLS_PRIVATE_KEY:}
       trust-certificate: ${ORDER_GRPC_TLS_TRUST_CERTIFICATE:}
       user-service-identity: ${ORDER_GRPC_USER_SERVICE_IDENTITY:spiffe://vigo.local/service/user}
+    user-grpc:
+      host: ${USER_GRPC_HOST:user}
+      port: ${USER_GRPC_PORT:50051}
+      timeout-ms: ${USER_GRPC_TIMEOUT_MS:2000}
+      certificate: ${USER_GRPC_TLS_CERTIFICATE:}
+      private-key: ${USER_GRPC_TLS_PRIVATE_KEY:}
+      trust-certificate: ${USER_GRPC_TLS_TRUST_CERTIFICATE:}
   jwt:
     jwks-uri: ${AUTH_JWKS_URI}
     issuer: ${JWT_ISSUER}

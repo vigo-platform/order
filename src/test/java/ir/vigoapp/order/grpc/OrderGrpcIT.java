@@ -1,23 +1,33 @@
 package ir.vigoapp.order.grpc;
 
+import com.google.protobuf.Empty;
 import io.grpc.ManagedChannel;
+import io.grpc.Server;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
+import io.grpc.netty.shaded.io.netty.handler.ssl.ClientAuth;
+import io.grpc.stub.StreamObserver;
 import ir.vigoapp.contracts.order.v1.CreatePlanOrderRequest;
 import ir.vigoapp.contracts.order.v1.CreatePlanOrderResponse;
 import ir.vigoapp.contracts.order.v1.OrderServiceGrpc;
 import ir.vigoapp.contracts.order.v1.PlanQuote;
+import ir.vigoapp.contracts.user.v1.ActivatePlanSubscriptionRequest;
+import ir.vigoapp.contracts.user.v1.UserServiceGrpc;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -27,9 +37,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -37,8 +49,14 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers
+@AutoConfigureMockMvc
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "management.server.port=-1",
         "app.jwt.jwks-uri=https://auth.example.test/.well-known/jwks.json",
@@ -53,12 +71,18 @@ class OrderGrpcIT {
             .withDatabaseName("vigo_order_service");
     private static Path tlsDirectory;
     private static long legacyOrderId;
+    private static Server userServer;
+    private static final ConcurrentLinkedQueue<ActivatePlanSubscriptionRequest> activations = new ConcurrentLinkedQueue<>();
+    private static volatile boolean userUnavailable;
 
     @Autowired
     private OrderGrpcServer server;
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private MockMvc mvc;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws Exception {
@@ -69,6 +93,22 @@ class OrderGrpcIT {
         certificate("server", "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth");
         certificate("user", "subjectAltName=URI:spiffe://vigo.local/service/user\nextendedKeyUsage=clientAuth");
         certificate("other", "subjectAltName=URI:spiffe://vigo.local/service/other\nextendedKeyUsage=clientAuth");
+        certificate("order-client", "subjectAltName=URI:spiffe://vigo.local/service/order\nextendedKeyUsage=clientAuth");
+        var tls = GrpcSslContexts.forServer(tlsDirectory.resolve("server.crt").toFile(),
+                        tlsDirectory.resolve("server.key").toFile()).trustManager(tlsDirectory.resolve("ca.crt").toFile())
+                .clientAuth(ClientAuth.REQUIRE).build();
+        userServer = NettyServerBuilder.forPort(0).sslContext(tls).addService(new UserServiceGrpc.UserServiceImplBase() {
+            @Override
+            public void activatePlanSubscription(ActivatePlanSubscriptionRequest request, StreamObserver<Empty> response) {
+                activations.add(request);
+                if (userUnavailable) {
+                    response.onError(Status.UNAVAILABLE.asRuntimeException());
+                    return;
+                }
+                response.onNext(Empty.getDefaultInstance());
+                response.onCompleted();
+            }
+        }).build().start();
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
@@ -76,10 +116,19 @@ class OrderGrpcIT {
         registry.add("app.order.grpc.certificate", () -> tlsDirectory.resolve("server.crt").toString());
         registry.add("app.order.grpc.private-key", () -> tlsDirectory.resolve("server.key").toString());
         registry.add("app.order.grpc.trust-certificate", () -> tlsDirectory.resolve("ca.crt").toString());
+        registry.add("app.order.fake-payment-enabled", () -> true);
+        registry.add("app.order.user-grpc.host", () -> "localhost");
+        registry.add("app.order.user-grpc.port", userServer::getPort);
+        registry.add("app.order.user-grpc.certificate", () -> tlsDirectory.resolve("order-client.crt").toString());
+        registry.add("app.order.user-grpc.private-key", () -> tlsDirectory.resolve("order-client.key").toString());
+        registry.add("app.order.user-grpc.trust-certificate", () -> tlsDirectory.resolve("ca.crt").toString());
     }
 
     @AfterAll
     static void cleanCertificates() throws IOException {
+        if (userServer != null) {
+            userServer.shutdownNow();
+        }
         if (tlsDirectory != null) {
             try (var files = Files.walk(tlsDirectory)) {
                 for (var file : files.sorted(Comparator.reverseOrder()).toList()) {
@@ -195,6 +244,64 @@ class OrderGrpcIT {
             close(other);
             close(anonymous);
         }
+    }
+
+    @Test
+    void testPaymentPersistsSettlementThenRetriesActivationWithTheSameRequest() throws Exception {
+        var channel = channel("user");
+        long id;
+        try {
+            id = client(channel).createPlanOrder(request(106, 42, 350_000)).getOrderId();
+        } finally {
+            close(channel);
+        }
+        var owner = jwt().jwt(token -> token.subject("42")).authorities(new SimpleGrantedAuthority("ROLE_ATHLETE"));
+        var payment = "/api/v1/orders/" + id + "/fake-payment";
+        userUnavailable = true;
+        try {
+            mvc.perform(post(payment).with(owner)).andExpect(status().isServiceUnavailable());
+        } finally {
+            userUnavailable = false;
+        }
+        var settledAt = jdbc.queryForObject("SELECT settled_at FROM plan_orders WHERE id = ?", OffsetDateTime.class, id);
+        var first = activations.element();
+        assertThat(first.getPurchaseReference()).isEqualTo(106);
+        assertThat(first.getOrderId()).isEqualTo(id);
+        assertThat(first.getSettledAt().getSeconds()).isEqualTo(settledAt.toEpochSecond());
+        assertThat(first.getSettledAt().getNanos()).isEqualTo(settledAt.getNano());
+        assertThat(activations).containsExactly(first, first);
+        mvc.perform(get("/api/v1/orders/" + id).with(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.subscriptionActivationStatus").value("PENDING"));
+        mvc.perform(post(payment).with(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.subscriptionActivationStatus").value("ACTIVATED"));
+        mvc.perform(post(payment).with(owner)).andExpect(status().isOk());
+        assertThat(activations).containsExactly(first, first, first);
+        assertThat(jdbc.queryForObject("SELECT settled_at FROM plan_orders WHERE id = ?", OffsetDateTime.class, id))
+                .isEqualTo(settledAt);
+    }
+
+    @Test
+    void filtersStoredOrdersAndRejectsCrossAthleteAndCancelledPayments() throws Exception {
+        var channel = channel("user");
+        long id;
+        try {
+            id = client(channel).createPlanOrder(request(107, 11, 0)).getOrderId();
+        } finally {
+            close(channel);
+        }
+        jdbc.update("UPDATE plan_orders SET status = 'CANCELLED' WHERE id = ?", id);
+        var owner = jwt().jwt(token -> token.subject("11")).authorities(new SimpleGrantedAuthority("ROLE_ATHLETE"));
+        var other = jwt().jwt(token -> token.subject("42")).authorities(new SimpleGrantedAuthority("ROLE_ATHLETE"));
+        var route = "/api/v1/orders";
+        mvc.perform(get(route).with(owner).param("planId", "41").param("status", "CANCELLED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].orderId").value(id))
+                .andExpect(jsonPath("$.data.totalElements").value(1));
+        mvc.perform(get(route).with(other).param("athleteId", "11").param("status", "CANCELLED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(0));
+        mvc.perform(get(route + "/" + id).with(other)).andExpect(status().isNotFound());
+        mvc.perform(post(route + "/" + id + "/fake-payment").with(other)).andExpect(status().isNotFound());
+        mvc.perform(post(route + "/" + id + "/fake-payment").with(owner)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ORDER_NOT_PAYABLE"));
     }
 
     private ManagedChannel channel(String identity) throws Exception {

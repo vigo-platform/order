@@ -2,8 +2,8 @@
 
 Order uses the Vigo User service's Java 21, Spring Boot, Maven, REST envelope,
 JWT, structured logging, and release conventions. User creates plan orders
-over the internal `vigo.order.v1.OrderService` gRPC contract. The HTTP
-surface consists of management probes and metrics.
+over the internal `vigo.order.v1.OrderService` gRPC contract. Athletes use
+Order's REST API to review orders and complete test checkout.
 
 ## Plan order creation
 
@@ -23,7 +23,49 @@ and zero amounts. The only supported currency is `IRR`.
 Flyway V2 renames the original reference column to `purchase_reference` and
 preserves order IDs, quotes and historical states. User's V19 migration carries
 the same numeric references into its purchase table. Upgrade User and Order
-together so both use contract 2.0.0. The current flow ends at order creation.
+together so both use contract 2.0.0 for order creation.
+
+## Order REST API
+
+| Method and path | Behavior |
+|---|---|
+| `GET /api/v1/orders/{order_id}` | Returns the order status, timestamps and original plan snapshot, including price in rials, currency and duration. |
+| `GET /api/v1/orders` | Returns newest orders first. Exact filters `orderId`, `purchaseReference`, `athleteId`, `planId`, `coachId`, `title`, `amount`, `currency` and `status` can be combined. Set `page` (default 0) and `size` (default 20, maximum 100). |
+| `POST /api/v1/orders/{order_id}/fake-payment` | Settles the signed-in athlete's order and asks User to activate the plan. Send the ID in the path with an empty body. |
+
+Athletes can read and pay their own orders. Admins can read all orders. An
+order outside the athlete's scope returns `404`. Status values are `CREATED`
+(awaiting payment), `PROCESSING` (legacy), `SETTLED` and `CANCELLED`.
+Test payment starts in `CREATED`. An unsupported payment state returns `409`.
+
+Flyway V3 tracks subscription activation separately from settlement. Order saves
+`SETTLED`, `settledAt` and `subscriptionActivationStatus=PENDING` before
+calling `ActivatePlanSubscription`. HTTP `200` from the payment endpoint
+includes `subscriptionActivationStatus=ACTIVATED` after User confirmation.
+For a gRPC timeout or transient outage, Order retries once and returns `503`
+if confirmation is still pending. Repeat the same POST to resume activation
+with the saved settlement time. A completed POST replay returns the prior
+result. User can safely receive concurrent activation requests for the same
+purchase and order. The activation status is null before checkout and on
+legacy orders that lack activation tracking.
+
+## Order-to-User activation
+
+Order uses `ir.vigoapp.contracts:users-grpc-contract:3.1.1` to call
+`vigo.user.v1.UserService/ActivatePlanSubscription` over mutual TLS with
+`purchase_reference`, `order_id` and `settled_at`. User activates the
+subscription for the duration in its saved purchase quote.
+
+Set `ORDER_FAKE_PAYMENT_ENABLED=true` in the test environment to enable payment.
+Set `USER_GRPC_HOST` and `USER_GRPC_PORT` to User's internal listener (defaults
+`user:50051`). The User server certificate needs a DNS SAN matching that host.
+`USER_GRPC_TIMEOUT_MS` defaults to 2000 per attempt.
+`USER_GRPC_TLS_CERTIFICATE` and `USER_GRPC_TLS_PRIVATE_KEY` point to the Order
+client certificate and key. `USER_GRPC_TLS_TRUST_CERTIFICATE` points to the
+CA that issued User's server certificate. User must trust the Order client
+CA in its `GRPC_TLS_TRUST_CERTIFICATE` bundle and set
+`GRPC_ORDER_SERVICE_IDENTITY` to the client certificate's exact URI SAN,
+for example `spiffe://vigo.local/service/order`.
 
 ## User-to-Order gRPC
 
