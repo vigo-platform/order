@@ -1,0 +1,45 @@
+meta {
+  name: List Orders
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{base_url}}/api/v1/orders?page=0&size=20
+  body: none
+  auth: bearer
+}
+
+params:query {
+  page: 0
+  size: 20
+  ~status: CREATED
+  ~orderId: {{process.env.ORDER_ID}}
+  ~purchaseReference: 1
+  ~athleteId: 1
+  ~planId: 1
+  ~coachId: 1
+  ~title: Example plan
+  ~amount: 0
+  ~currency: IRR
+}
+
+auth:bearer {
+  token: {{process.env.ORDER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Returns a page of orders", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.items).to.be.an("array");
+    expect(data).to.include.all.keys("page", "size", "totalElements", "totalPages");
+  });
+}
+
+docs {
+  Returns newest orders first. Enable and edit the requested exact-match filters in Params.
+  Status values are CREATED, PROCESSING, SETTLED and CANCELLED.
+  Page numbering starts at 0. The maximum page size is 100.
+}

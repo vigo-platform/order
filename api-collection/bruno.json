@@ -1,0 +1,6 @@
+{
+  "version": "1",
+  "name": "Vigo Order",
+  "type": "collection",
+  "ignore": [".git", ".env", "node_modules"]
+}

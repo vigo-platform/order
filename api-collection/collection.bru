@@ -1,0 +1,17 @@
+meta {
+  name: Vigo Order
+}
+
+vars:pre-request {
+  base_url: http://localhost:8086
+}
+
+docs {
+  Open the api-collection directory in Bruno. Copy .env.example to .env and set
+  ORDER_BEARER_TOKEN to an Auth access token and ORDER_ID to data.orderId returned
+  by User's Start Plan Purchase request.
+
+  Requests default to the Order service on port 8086. Athletes can read and pay
+  their own orders. Admins can read all orders. Fake payment requires
+  ORDER_FAKE_PAYMENT_ENABLED=true on the Order service in the test environment.
+}

@@ -1,0 +1,32 @@
+meta {
+  name: Fake Payment
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{base_url}}/api/v1/orders/{{process.env.ORDER_ID}}/fake-payment
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.ORDER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Settles the order and confirms subscription activation", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.status).to.equal("SETTLED");
+    expect(data.subscriptionActivationStatus).to.equal("ACTIVATED");
+    expect(data.settledAt).to.be.a("string");
+  });
+}
+
+docs {
+  Use the order owner's ATHLETE token and a CREATED order in the test environment.
+  If the server responds with 503 and SUBSCRIPTION_ACTIVATION_PENDING, resend the
+  request with the same order ID to resume activation.
+}

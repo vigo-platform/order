@@ -1,0 +1,32 @@
+meta {
+  name: Get Order
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/api/v1/orders/{{process.env.ORDER_ID}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.ORDER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Returns the order and saved plan quote", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.orderId).to.be.a("number").and.to.be.greaterThan(0);
+    expect(data.plan).to.include.all.keys("planId", "coachId", "title", "amount", "currency", "durationDays");
+    expect(data.plan.amount).to.be.a("number").and.to.be.at.least(0);
+    expect(data.plan.currency).to.equal("IRR");
+  });
+}
+
+docs {
+  Reads the original plan quote and price in rials, order status and settlement details.
+  Use the order ID from User's purchase response and an owner or admin token.
+}
