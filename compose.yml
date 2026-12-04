@@ -1,0 +1,31 @@
+services:
+  order:
+    image: ${ORDER_IMAGE:-logtaha/vigo-order-service:local}
+    build:
+      context: .
+    labels:
+      logging: "true"
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-8086}:${SERVER_PORT:-8086}"
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-8086}
+      MANAGEMENT_PORT: ${MANAGEMENT_PORT:-8087}
+      MANAGEMENT_ADDRESS: 0.0.0.0
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:?Set the Order database URL}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:?Set the Order database username}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?Set the Order database password}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?Set the Kafka bootstrap servers}
+      AUTH_JWKS_URI: ${AUTH_JWKS_URI:?Set the Auth JWKS URI}
+      JWT_ISSUER: ${JWT_ISSUER:?Set the Auth JWT issuer}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:?Set the Auth JWT audience}
+    networks: [vigo-app]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+networks:
+  vigo-app:
+    external: true
+    name: ${APP_NETWORK_NAME:-vigo-app}
