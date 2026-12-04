@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 env:
   REGISTRY_IMAGE: logtaha/vigo-order-service
@@ -74,12 +75,33 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - name: Prepare Maven settings for GitHub Packages
+        env:
+          MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME || vars.MAVEN_USERNAME || github.actor }}
+          MAVEN_TOKEN: ${{ secrets.MAVEN_TOKEN || secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+
+          settings = ET.Element("settings")
+          server = ET.SubElement(ET.SubElement(settings, "servers"), "server")
+          ET.SubElement(server, "id").text = "github-vigo-contracts"
+          ET.SubElement(server, "username").text = os.environ["MAVEN_USERNAME"]
+          ET.SubElement(server, "password").text = os.environ["MAVEN_TOKEN"]
+          ET.ElementTree(settings).write(Path(os.environ["RUNNER_TEMP"]) / "maven-settings.xml", encoding="utf-8")
+          PY
+
       - name: Build and push Docker image
         id: build
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
+          secret-files: maven_settings=${{ runner.temp }}/maven-settings.xml
           tags: ${{ steps.tags.outputs.docker_tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

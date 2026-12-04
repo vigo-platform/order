@@ -1,11 +1,46 @@
 # Vigo Order service
 
 Order uses the Vigo User service's Java 21, Spring Boot, Maven, REST envelope,
-JWT, structured logging, and release conventions. Its infrastructure is ready
-for Order-specific migrations and Kafka producers. The current HTTP surface
-consists of management probes and metrics. The internal `vigo.order.v1.OrderService`
-contract in `api-contracts/grpc/order.proto` requires mTLS and User service
-authorization. Its purchase and payment handlers are outside this scaffold.
+JWT, structured logging, and release conventions. User creates plan orders
+over the internal `vigo.order.v1.OrderService` gRPC contract. The HTTP
+surface consists of management probes and metrics.
+
+## Plan order creation
+
+Order uses `ir.vigoapp.contracts:order-grpc-contract:2.0.0`.
+`CreatePlanOrder` receives the quote that User committed from its catalog before
+the RPC. Flyway V1 creates `plan_orders` in `vigo_order_service`. The row stores
+the plan and coach identifiers, title, `quote_amount` in whole rials,
+`quote_currency`, and `quote_duration_days`. The snapshot is preserved when the
+catalog changes.
+
+The database enforces one order per User `purchase_reference`. A successful
+`CreatePlanOrder` returns only `order_id`. An identical retry returns the
+original ID. A different athlete or quote for the same purchase reference
+returns `ALREADY_EXISTS`. New orders have status `CREATED` for both positive
+and zero amounts. The only supported currency is `IRR`.
+
+Flyway V2 renames the original reference column to `purchase_reference` and
+preserves order IDs, quotes and historical states. User's V19 migration carries
+the same numeric references into its purchase table. Upgrade User and Order
+together so both use contract 2.0.0. The current flow ends at order creation.
+
+## User-to-Order gRPC
+
+Order listens on port `50052` and uses mutual TLS. It trusts the configured
+client CA and requires the User certificate's exact URI SAN, defaulting to
+`spiffe://vigo.local/service/user`. Set `ORDER_GRPC_TLS_CERTIFICATE`,
+`ORDER_GRPC_TLS_PRIVATE_KEY`, and `ORDER_GRPC_TLS_TRUST_CERTIFICATE` for Order.
+The server certificate's DNS SAN must match the name User dials, for example
+`order` on the shared Docker network. Compose mounts Order PEM files from
+`.keys` under `/app/.keys` and keeps the gRPC port on the shared network.
+
+In User, point `ORDER_GRPC_HOST` to `order` and use the same
+`ORDER_GRPC_PORT`. Configure User's `ORDER_GRPC_TLS_CERTIFICATE` and
+`ORDER_GRPC_TLS_PRIVATE_KEY` with its client certificate/key. Point User's
+`ORDER_GRPC_TLS_TRUST_CERTIFICATE` to the CA that issued the Order server
+certificate. Host runs can use `127.0.0.1` for the bind address and a
+certificate with a SAN matching the host used by User.
 
 ## Security
 
@@ -27,8 +62,15 @@ lookup as part of their integration.
 
 ## Build and run
 
+Configure your Maven settings server `github-vigo-contracts` with GitHub
+Packages read access to `vigo-platform/api-contracts`. For Docker builds,
+`MAVEN_SETTINGS_FILE` points to the host settings file that BuildKit mounts as a
+secret. It defaults to `~/.m2/settings.xml`. For the full gRPC integration tests,
+use Docker and OpenSSL.
+
 ```bash
 ./mvnw -B -ntp verify
+./mvnw -B -ntp -P integration verify
 ```
 
 Copy `.env.example` to `.env` and fill in the Order database credentials.
@@ -56,7 +98,7 @@ edge proxy to set forwarded headers and overwrite client-supplied values.
 Actuator uses a separate management listener on `8087`, bound to loopback
 for host runs and internal to the Docker network under Compose.
 The Docker health check calls `/actuator/health`. Use `/actuator/health/liveness`
-for liveness and `/actuator/health/readiness` for application and database readiness.
+for liveness and `/actuator/health/readiness` for application, database and gRPC readiness.
 The Prometheus target on the shared network is `order:8087/actuator/prometheus`.
 
 ## Logging
@@ -74,7 +116,10 @@ tokens, request bodies, raw URLs, and payment details out of application logs.
 ## GitHub Actions
 
 `Test` verifies and packages the service on pull requests, pushes to
-`main`, and manual runs. `Docker Build & Push` publishes
+`main`, and manual runs, including PostgreSQL and mutual TLS tests. Both
+workflows use the GitHub Actions token when this repository has package read
+access. Repository secrets `MAVEN_USERNAME` and `MAVEN_TOKEN` can supply separate
+registry credentials. `Docker Build & Push` publishes
 `logtaha/vigo-order-service` using the `DOCKERHUB_USERNAME` and
 `DOCKERHUB_TOKEN` repository secrets. The `build-and-push` Git tag or an
 empty manual tag publishes `sha-<short-sha>`. The Git tag

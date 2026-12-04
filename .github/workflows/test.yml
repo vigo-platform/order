@@ -22,6 +22,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: test-${{ github.ref }}
@@ -32,6 +33,9 @@ jobs:
     name: Tests and JAR build
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME || vars.MAVEN_USERNAME || github.actor }}
+      MAVEN_TOKEN: ${{ secrets.MAVEN_TOKEN || secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -41,15 +45,20 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          server-id: github-vigo-contracts
+          server-username: MAVEN_USERNAME
+          server-password: MAVEN_TOKEN
 
       - name: Run tests and package
-        run: ./mvnw -B -ntp verify
+        run: ./mvnw -B -ntp -P integration verify
 
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: surefire-reports
-          path: target/surefire-reports/
+          name: test-reports
+          path: |
+            target/surefire-reports/
+            target/failsafe-reports/
           if-no-files-found: ignore
           retention-days: 7

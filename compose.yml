@@ -3,6 +3,7 @@ services:
     image: ${ORDER_IMAGE:-logtaha/vigo-order-service:local}
     build:
       context: .
+      secrets: [maven_settings]
     labels:
       logging: "true"
     restart: unless-stopped
@@ -19,11 +20,23 @@ services:
       AUTH_JWKS_URI: ${AUTH_JWKS_URI:?Set the Auth JWKS URI}
       JWT_ISSUER: ${JWT_ISSUER:?Set the Auth JWT issuer}
       JWT_AUDIENCE: ${JWT_AUDIENCE:?Set the Auth JWT audience}
+      ORDER_GRPC_BIND_ADDRESS: 0.0.0.0
+      ORDER_GRPC_PORT: ${ORDER_GRPC_PORT:-50052}
+      ORDER_GRPC_TLS_CERTIFICATE: ${ORDER_GRPC_TLS_CERTIFICATE:?Set the Order server certificate path}
+      ORDER_GRPC_TLS_PRIVATE_KEY: ${ORDER_GRPC_TLS_PRIVATE_KEY:?Set the Order server private key path}
+      ORDER_GRPC_TLS_TRUST_CERTIFICATE: ${ORDER_GRPC_TLS_TRUST_CERTIFICATE:?Set the User client CA trust bundle path}
+      ORDER_GRPC_USER_SERVICE_IDENTITY: ${ORDER_GRPC_USER_SERVICE_IDENTITY:-spiffe://vigo.local/service/user}
+    volumes:
+      - ./.keys:/app/.keys:ro
     networks: [vigo-app]
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+
+secrets:
+  maven_settings:
+    file: ${MAVEN_SETTINGS_FILE:-${HOME}/.m2/settings.xml}
 
 networks:
   vigo-app:

@@ -29,6 +29,14 @@ spring:
         delivery.timeout.ms: 30000
         request.timeout.ms: 10000
 app:
+  order:
+    grpc:
+      bind-address: ${ORDER_GRPC_BIND_ADDRESS:127.0.0.1}
+      port: ${ORDER_GRPC_PORT:50052}
+      certificate: ${ORDER_GRPC_TLS_CERTIFICATE:}
+      private-key: ${ORDER_GRPC_TLS_PRIVATE_KEY:}
+      trust-certificate: ${ORDER_GRPC_TLS_TRUST_CERTIFICATE:}
+      user-service-identity: ${ORDER_GRPC_USER_SERVICE_IDENTITY:spiffe://vigo.local/service/user}
   jwt:
     jwks-uri: ${AUTH_JWKS_URI}
     issuer: ${JWT_ISSUER}
@@ -56,7 +64,7 @@ management:
         enabled: true
       group:
         readiness:
-          include: readinessState,db
+          include: readinessState,db,grpc
         liveness:
           include: livenessState
 logging:
